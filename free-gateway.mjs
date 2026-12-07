@@ -141,7 +141,7 @@ const server = createServer(async (req, res) => {
         tried.push(`${pname}/${model}:${r.status}`);
         bump(pname, false);
         logRow({ t: new Date().toISOString(), up: pname, model, tier, cost: usePaid ? "paid" : "free", code: r.status, ms: Date.now() - t0, err: detail.slice(0, 60) });
-        if ([401, 403, 429].includes(r.status) || r.status >= 500) { cooling.set(pname + ":" + model, Date.now() + COOLDOWN_MS); continue; }
+        if ([401, 402, 403, 429].includes(r.status) || r.status >= 500) { cooling.set(pname + ":" + model, Date.now() + COOLDOWN_MS); continue; }
         return send(r.status, { error: { message: detail, upstream: pname, model, tried } });
       }
       bump(pname, true);
