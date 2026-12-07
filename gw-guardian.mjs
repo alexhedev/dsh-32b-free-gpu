@@ -17,6 +17,7 @@ const DIR = "/data/user/0/io.github.jackwener.dsh/files/home/gpu32b";
 const GW = DIR + "/free-gateway.mjs";
 const NODE = process.execPath;
 const PORT = 8790;
+const PAID_FLAG = homedir() + "/.free-gateway-allowpaid";   // 存在这个文件=允许付费保底
 const LOG = DIR + "/gw.log";
 
 let child = null;
@@ -36,8 +37,9 @@ function launch() {
   if (!existsSync(GW)) return false;
   try {
     // setsid：脱离引擎进程组，DSH 重启不会连带杀掉网关
-    child = spawn("setsid", [NODE, GW, "--port", String(PORT), "--token", "free"], {
+    child = spawn("setsid", [NODE, GW, "--port", String(PORT), "--token", "free", ...(process.env.ALLOW_PAID === "1" || existsSync(PAID_FLAG) ? ["--paid", "--paid-budget", "300"] : [])], {
       detached: true,
+      env: process.env,
       stdio: ["ignore", "ignore", "ignore"],
     });
     child.unref();
