@@ -112,6 +112,31 @@ sh ~/gpu32b/gwctl.sh start|stop|status      # http://127.0.0.1:8790/v1  token=fr
 在 DSH 里把 L1、L2、L4 各加成一个服务商，模型选择器里三秒切换——这就是客户端侧的手动 failover，也是唯一真正"永远有得用"的保证。
 服务端侧（Worker / 网关）自动跳上游只解决"某一家挂了"，解决不了"你这边网络断了"，所以两层都要有。
 
+### 0.7 花钱守则（v3 起默认 0 元）
+
+硅基流动的 key 不是"免费额度"，是**真余额**（本次检查时 ¥4.57）。之前为了"最聪明"直接打 `GLM-5.3`/`DeepSeek-V4-Pro`/`Qwen3-Coder-30B`，每次都从余额里扣，还会因为模型自带的思考过程多烧 300–440 completion token/次。
+
+v3 的硬规则：
+
+| 开关 | 行为 |
+|---|---|
+| 默认（`ALLOW_PAID=0` / 不加 `--paid`） | 只走免费链：`modelscope(Qwen3-235B)` → `pollinations(openai-fast)`。请求 `max`/`coder` 也自动退化成免费链，**不扣钱** |
+| `ALLOW_PAID=1` / `--paid` | 付费链启用：`max`→DS-V4-Pro、`smart`→GLM-5.3、`coder`→Qwen3-Coder-30B |
+| 每个响应头 | `X-Cost: free` 或 `paid`，一眼看出这次扣没扣 |
+| `/stats` | `paidCalls` 计付费请求数 |
+| `/health` | `allowPaid` + 免费链/付费链全貌 |
+
+**免费档的真实可用性（实测）**：
+
+| 上游 | 限制 | 结论 |
+|---|---|---|
+| Pollinations `openai-fast` | 每 IP **45 秒 1 次**（超了返回 `402 FREE_LIMIT`） | 只能兜底，不能当主力 |
+| ModelScope `Qwen3-235B-A22B` | 免费 **2000 次/天**（需注册 token） | **免费档里唯一能日常用的** |
+| 硅基 `*` | 从真余额扣 | 付费 |
+| 智谱 `glm-*` | 429 余额不足 | 不可用 |
+
+所以"免费 + 聪明 + 日常主力"三者只在这条路上同时成立：**注册 ModelScope 拿 token → 填 `MODELSCOPE_API_KEY` → 免费档直接变成 Qwen3-235B。**
+
 ---
 
 ## 1. 本地那个"最聪明的"为什么删了
