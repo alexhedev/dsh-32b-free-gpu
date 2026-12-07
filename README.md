@@ -3,9 +3,54 @@
 在**免费**的 Kaggle 双 T4 / Colab 上起一个 OpenAI 兼容的 32B（或 14B）推理服务，用 cloudflared 打洞，接到手机里的 DSH。
 
 ```
-dsh_32b_free_gpu.ipynb   ← 主 Notebook，Kaggle/Colab 通用，自动按显存选 32B/14B
+free-gateway.mjs         ← 【永久免费主力】多上游聚合网关，OpenAI 兼容，自动故障切换
+gwctl.sh / start-gw.sh   ← 网关启停脚本（手机 Android 版 / 通用 Linux 版）
+DEPLOY-ORACLE.md         ← 部署到 Oracle 永久免费 ARM（7×24，成本 0）
+dsh_32b_free_gpu.ipynb   ← 免费 GPU 跑 32B 的 Notebook（Kaggle/Colab，临时高强度用）
 bench.mjs                ← 端点体检脚本（Node，手机或电脑都能跑）
+probe.mjs / gw-accept.mjs← 上游可用性探测 / 网关验收
 build.mjs + cells/       ← Notebook 的源码分片，改完跑 `node build.mjs` 重新生成
+```
+
+---
+
+## 0. 先看：什么才是"永久免费且足够聪明"
+
+**24G 内存的免费 ARM 机器跑不出 GLM-4.7 级别的模型**，这是硬件账，不是配置问题：
+
+| 目标 | 权重体积(4bit) | 需要显存/内存 | 免费 ARM（4核/24G） | 免费 GPU（T4 16G） |
+|---|---|---|---|---|
+| GLM-4.7 / GLM-5.x（几百B MoE） | ≈200GB | 8×A100/H200 | ✗ 差一个数量级 | ✗ 差一个数量级 |
+| Qwen3-32B 稠密 | 19GB | 24G 显卡 | ✗ | ✗ 装不下 |
+| Qwen3-14B | 9GB | 16G 显卡 | △ 3–4 tok/s，能用但慢 | ✓ |
+| Qwen3-8B | 5GB | 8G 显卡 | ✓ 5–8 tok/s | ✓ |
+
+所以"永久 + 免费 + 不比 GLM-4.7 差"只有一条路能同时满足：**不自己跑模型，而是把免费/赠送额度的 API 聚合成一个自己的端点。**
+这就是 `free-gateway.mjs` —— 它只吃 60MB 内存，跑在任何地方，DSH 只配一次，模型本身就是云端那几个大模型。
+
+实测（本机刚验过）：
+
+| 上游 | 模型 | 状态 |
+|---|---|---|
+| 硅基流动 | `zai-org/GLM-5.3-Flash` | ✅ 200，比 GLM-4.7 新一档，工具调用正常 |
+| 硅基流动 | `deepseek-ai/DeepSeek-V4-Flash` | ✅ 200，2s 级响应 |
+| 硅基流动 | `Qwen/Qwen3-Coder-30B-A3B-Instruct`、`Qwen/Qwen3-8B` | ✅ 200 |
+| Pollinations | `openai-fast` | ✅ 200，兜底用 |
+| 智谱官方 | `glm-4.7` / `glm-5.x` | ❌ 429 余额不足（你这个 key 没钱，所以别指望智谱那条线） |
+| LLM7 | 全系 | ❌ 401 key 已失效 |
+
+**手机上现在就能用**（已经在跑，pid 19702）：
+
+```
+base_url = http://127.0.0.1:8790/v1
+api_key  = free
+model    = auto            （也可填 smart / fast / coder / small）
+```
+
+启动 / 停止 / 看状态：
+
+```bash
+sh ~/gpu32b/gwctl.sh start|stop|status
 ```
 
 ---
@@ -62,14 +107,23 @@ Colab 用户同理：上传 Notebook，运行时类型选 GPU。免费单 T4 只
 
 ## 3. 接进 DSH
 
-DSH 走 OpenAI 兼容协议，加一个 provider 就完事：
+DSH 走 OpenAI 兼容协议，加一个 provider 就完事。**两个选项，建议两个都加，随时切：**
+
+**A. 网关（永久免费，日常用）**
 
 | 字段 | 填什么 |
 |---|---|
-| 类型 | OpenAI 兼容 / Custom |
+| Base URL | `http://127.0.0.1:8790/v1` |
+| API Key | `free` |
+| Model ID | `auto` |
+
+**B. 自建 32B（Kaggle 临时拉起，需要高确定性时用）**
+
+| 字段 | 填什么 |
+|---|---|
 | Base URL | `https://xxxx.trycloudflare.com/v1` |
 | API Key | 第 6 格打印的 `sk-...` |
-| Model ID | `Qwen3-32B-AWQ`（必须和第 5 格的 `--served-model-name` 一致） |
+| Model ID | `Qwen3-32B-AWQ`（必须和第 5 格 `--served-model-name` 一致） |
 | 上下文上限 | 8192（Kaggle 双 T4）/ 16384（单卡 14B） |
 
 本机落盘位置：凭据在 `$DSH_HOME/.credentials.yaml`（`refs:` 段加 key，`records:` 段加 provider），
