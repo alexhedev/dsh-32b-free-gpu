@@ -66,7 +66,7 @@ const cases = [
         "写一个 Python 函数 median_filter(xs, k)，滑动中位数，边界用可用元素；要求能处理 k 为偶数、xs 为空、k > len(xs) 三种情况。只给代码。" }],
         { body: NO_THINK, max_tokens: 600 });
       const t = r.text;
-      const ok = has(t, "def median_filter") && has(t, "sorted", "statistics") &&
+      const ok = has(t, "def median_filter") && /sorted|\.sort\(|statistics\.median/.test(t) &&
         (has(t, "if not xs", "len(xs) == 0", "if not x") ) && has(t, "return");
       return { ok, note: ok ? "结构完整" : "有缺项", text: t, r };
     },
@@ -79,7 +79,7 @@ const cases = [
         { body: NO_THINK, max_tokens: 400 });
       const t = r.text;
       // 1/6+1/9-1/12 = 6/36+4/36-3/36=7/36 → 36/7 ≈ 5.14
-      const ok = /36\/7|36\\\/7|5\.1|5 又 1\/7|五又七分之一/.test(t);
+      const ok = /(36\s*\/\s*7)|(frac\{36\}\{7\})|5\.1[0-9]?|5\s*又?\s*1\s*\/\s*7|五又七分之一/.test(t);
       return { ok, note: ok ? "36/7" : "答错", text: t, r };
     },
   },
