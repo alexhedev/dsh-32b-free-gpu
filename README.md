@@ -14,77 +14,102 @@ build.mjs + cells/       ← Notebook 的源码分片，改完跑 `node build.mj
 
 ---
 
-## 0. 先看：什么才是"永久免费且足够聪明"
+## 0. 永久免费的主力怎么搭（先看这个）
 
-**24G 内存的免费 ARM 机器跑不出 GLM-4.7 级别的模型**，这是硬件账，不是配置问题：
+### 0.1 一句话结论
 
-| 目标 | 权重体积(4bit) | 需要显存/内存 | 免费 ARM（4核/24G） | 免费 GPU（T4 16G） |
+**不自己跑模型。** 24G 免费 ARM 跑不出 GLM-4.7 级模型，这是硬件账：
+
+| 目标 | 4bit 权重 | 需要 | 免费 ARM(4核/24G) | 免费 T4 16G |
 |---|---|---|---|---|
-| GLM-4.7 / GLM-5.x（几百B MoE） | ≈200GB | 8×A100/H200 | ✗ 差一个数量级 | ✗ 差一个数量级 |
-| Qwen3-32B 稠密 | 19GB | 24G 显卡 | ✗ | ✗ 装不下 |
-| Qwen3-14B | 9GB | 16G 显卡 | △ 3–4 tok/s，能用但慢 | ✓ |
-| Qwen3-8B | 5GB | 8G 显卡 | ✓ 5–8 tok/s | ✓ |
+| GLM-4.7 / GLM-5.x（几百B MoE） | ≈200GB | 8×A100/H200 | ✗ | ✗ |
+| Qwen3-32B 稠密 | 19GB | 24G 显卡 | ✗ | ✗ |
+| Qwen3-14B | 9GB | 16G 显卡 | △ 3–4 tok/s | ✓ |
+| Qwen3-8B | 5GB | 8G | ✓ 5–8 tok/s | ✓ |
 
-所以"永久 + 免费 + 不比 GLM-4.7 差"只有一条路能同时满足：**不自己跑模型，而是把免费/赠送额度的 API 聚合成一个自己的端点。**
-这就是 `free-gateway.mjs` —— 它只吃 60MB 内存，跑在任何地方，DSH 只配一次，模型本身就是云端那几个大模型。
+持久方案是把免费额度的 API 聚合成**你自己的一个端点**，模型本体就是云端那几个大模型。
+两种载体，按"是否要永久在线"选：
 
-实测（本机刚验过）：
+| 载体 | 永久性 | 需要等吗 | 维护 | 适用 |
+|---|---|---|---|---|
+| **Cloudflare Worker**（`worker.js`） | ✅ 真永久，10 万请求/天免费 | 不用等，粘代码 30 秒上线 | 零：不占机器、不用开机 | **日常主力** |
+| 手机跑（`free-gateway.mjs`） | ⚠️ App 关了就没了 | 不用等 | 手动/规则拉活 | 临时、离线、试水 |
+| Oracle ARM（`DEPLOY-ORACLE.md`） | ✅ 永久（机器要抢） | 可能要排队开实例 | systemd | 想在Worker之外留备份 |
+
+### 0.2 四档路由（实测延迟，手机直连）
+
+| 档位 | 主力模型 | 实测 | 用途 |
+|---|---|---|---|
+| `smart` / `auto` | `zai-org/GLM-5.3-Flash` | 1.9s | 综合最强，比 GLM-4.7 新一代 |
+| `fast` | `deepseek-ai/DeepSeek-V4-Flash` | 1.7s | 日常问答复，默认推荐 |
+| `coder` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | 0.3s | 写代码 |
+| `small` | `Qwen/Qwen3-8B` → DS-V4-Flash | 1.9s | 大批量、省钱 |
+
+降级链（任一 429/5xx/超时自动跳下一条，实测有效）：
+
+```
+zhipu(glm-5.4，有余额才生效) → sf-coder → sf-ds → sf-qwen8b → sf-glm → pollinations(无key兜底)
+```
+
+上游实测状态：
 
 | 上游 | 模型 | 状态 |
 |---|---|---|
-| 硅基流动 | `zai-org/GLM-5.3-Flash` | ✅ 200，比 GLM-4.7 新一档，工具调用正常 |
-| 硅基流动 | `deepseek-ai/DeepSeek-V4-Flash` | ✅ 200，2s 级响应 |
-| 硅基流动 | `Qwen/Qwen3-Coder-30B-A3B-Instruct`、`Qwen/Qwen3-8B` | ✅ 200 |
-| Pollinations | `openai-fast` | ✅ 200，兜底用 |
-| 智谱官方 | `glm-4.7` / `glm-5.x` | ❌ 429 余额不足（你这个 key 没钱，所以别指望智谱那条线） |
+| 硅基流动 | GLM-5.3-Flash / DeepSeek-V4-Flash / Qwen3-Coder-30B / Qwen3-8B | ✅ 全部 200 |
+| Pollinations | `openai-fast` | ✅ 无 key 也能用 |
+| 智谱官方 | `glm-4.7`/`glm-5.x` | ❌ 429 余额不足（这 key 没钱；充值后网关自动把它提到第一优先，无需改代码） |
 | LLM7 | 全系 | ❌ 401 key 已失效 |
+| LBW 中转 | 越狱组 | ❌ 每请求注入 6344 token 预设人格，不适合日常（见 `lbw-relay-findings.md`） |
 
-**手机上现在就能用**（已经在跑，pid 19702）：
+### 0.3 上线 Cloudflare Worker（推荐，30 秒）
 
-```
-base_url = http://127.0.0.1:8790/v1
-api_key  = free
-model    = auto            （也可填 smart / fast / coder / small）
-```
+1. <https://dash.cloudflare.com> → Workers & Pages → Create → Worker → 起个名字 → Deploy
+2. `Edit code` → 全选删除 → 粘贴仓库里的 `worker.js` → Deploy
+3. Settings → Variables and Secrets：
+   - `SILICONFLOW_API_KEY` = 你的硅基 key（必填）
+   - `GW_TOKEN` = 自己编个口令（必填，防止别人白用）
+   - `ZHIPU_API_KEY` = 可选，有余额就填
+4. 得到 `https://<名字>.<账号>.workers.dev`
 
-启动 / 停止 / 看状态：
+### 0.4 手机临时网关（已在跑）
 
 ```bash
-sh ~/gpu32b/gwctl.sh start|stop|status
+sh ~/gpu32b/gwctl.sh start|stop|status      # http://127.0.0.1:8790/v1  token=free  model=auto
 ```
+
+### 0.5 接进 DSH（唯一要手点的地方）
+
+设置 → **模型服务 → 添加服务商** → 类型选 OpenAI 兼容，填三项：
+
+| 字段 | Worker | 手机网关 |
+|---|---|---|
+| Base URL | `https://<名字>.xxx.workers.dev/v1` | `http://127.0.0.1:8790/v1` |
+| API Key | 你的 `GW_TOKEN` | `free` |
+| Model | `auto` | `auto` |
+
+保存后模型选择器里就出现，切过去即日常主力。工具调用、流式、多轮都走标准协议，DSH 侧无需额外适配。
 
 ---
 
-## 1. 它到底比"你现在本地最聪明的"聪明吗
+## 1. 本地那个"最聪明的"为什么删了
 
-你现在手机上装的是这些（`/sdcard/Download/models`）：
+`MiniCPM-V-4.7-35B-A3B-IQ3_M.gguf`（15.4 GB）+ 它的视线文件 `mmproj-model-f16-4x.gguf`（910 MB）+ 残缺下载 `dspark-MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf`（237 MB）**已从 `/sdcard/Download/models/` 删除，释放 16.6 GB**。
 
-| 模型 | 体积 | 说明 |
+删它的理由，用同一套指标摊开：
+
+| | MiniCPM-35B IQ3（手机，已删） | 云端 GLM-5.3-Flash（网关主力） |
 |---|---|---|
-| MiniCPM-V-4.7-35B-A3B-IQ3_M | 15.4 GB | 本地最强，MoE 激活 3B，IQ3 量化 |
-| Qwen3-8B-abliterated Q4_K_M | 5.0 GB | 8B 稠密 |
-| Qwen2.5-Coder-7B-abliterated Q4_K_M | 4.7 GB | 代码向 |
-| Phi-4-mini Q4_K_M | 2.5 GB | 小快 |
+| 量化损失 | IQ3≈3.4bit，掉点明显 | 无（服务端原精度，只是它是 Flash 档） |
+| 速度 | 3–8 tok/s，还抢系统内存 | 1.7–1.9s/次（≈30+ tok/s 等效体验） |
+| 上下文 | 4–8K 就爆内存 | 128K+ |
+| 工具调用 | JSON 常坏 | 稳定（DSH 侧实测 set_alarm 参数正确） |
+| 占你磁盘 | 16.6 GB | 0 |
+| 耗电/发热 | 拉满 SoC | 0（网络请求） |
 
-对照（速度是保守估计，温度 0、单请求）：
+留下来的三个（都是小体积，断网/隐私场景还有用，共 12 GB→实际 11 GB）：
+`Qwen3-8B-abliterated` 5.0 GB、`Qwen2.5-Coder-7B-abliterated` 4.7 GB、`Phi-4-mini` 2.5 GB。
 
-| | 手机本地 MiniCPM-35B-A3B IQ3 | Kaggle 双 T4 · Qwen3-32B-AWQ | DSH 免费云 lane（现在跑我的那种） |
-|---|---|---|---|
-| 权重精度 | IQ3（≈3.4bit，掉点明显） | AWQ 4bit（掉点小） | 原版高精度 |
-| 实际算力 | 骁龙 8 Elite CPU/GPU，被 15G 内存卡住 | 2×T4 30G，CUDA 全速 | 数据中心集群 |
-| 生成速度 | 3–8 tok/s（还要留内存给系统） | 12–20 tok/s | 30–80 tok/s |
-| 上下文 | 实际上 4–8K 就爆内存 | 8K 稳定 | 128K+ |
-| 中文/长文 | 中 | 明显更强 | 最强 |
-| 工具调用稳定性 | 差（IQ3 + 小激活量，JSON 常坏） | 好（vLLM hermes parser 约束解码） | 好 |
-| 并发 | 1 | 4–8 | 高 |
-
-**结论一句话：比手机本地那个强一大截（速度 2–4 倍、量化损失小一半、工具调用从"常坏"到"能用"）；但打不过 DSH 现在的免费云 lane，因为那是几千亿参数的 MoE 原版。**
-
-所以正确的用法不是"替换掉云模型"，而是：
-
-- 云 lane 撞限流/额度用完/要断网干活 → 切到自建 32B 顶着；
-- 要跑长文档、复杂多轮 agent、需要高精度工具编排 → 切回云 lane；
-- 涉及私密数据不想出手机/自建机 → 用自建 32B。
+> Termux 里还有一份同样 15.4 GB 的副本在 `/data/data/com.termux/files/home/models/`，那目录我这边没有权限，你在 Termux 里 `rm ~/models/MiniCPM-V-4_7-35B-A3B-IQ3_M.gguf` 才能真腾出来。
 
 ## 2. 三分钟起服务
 
