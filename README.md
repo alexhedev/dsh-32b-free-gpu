@@ -36,40 +36,49 @@ build.mjs + cells/       ← Notebook 的源码分片，改完跑 `node build.mj
 | 手机跑（`free-gateway.mjs`） | ⚠️ App 关了就没了 | 不用等 | 手动/规则拉活 | 临时、离线、试水 |
 | Oracle ARM（`DEPLOY-ORACLE.md`） | ✅ 永久（机器要抢） | 可能要排队开实例 | systemd | 想在Worker之外留备份 |
 
-### 0.2 四档路由（实测延迟，手机直连）
+### 0.2 五档路由（手机直连实测）
 
 | 档位 | 主力模型 | 实测 | 用途 |
 |---|---|---|---|
-| `smart` / `auto` | `zai-org/GLM-5.3-Flash` | 1.9s | 综合最强，比 GLM-4.7 新一代 |
-| `fast` | `deepseek-ai/DeepSeek-V4-Flash` | 1.7s | 日常问答复，默认推荐 |
-| `coder` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | 0.3s | 写代码 |
-| `small` | `Qwen/Qwen3-8B` → DS-V4-Flash | 1.9s | 大批量、省钱 |
+| `max` | `deepseek-ai/DeepSeek-V4-Pro` | 4.7s | **最聪明**，重活/推理/长文 |
+| `smart`（= `auto`） | `zai-org/GLM-5.3` | 1.9s | 日常主力，比 GLM-4.7 新 |
+| `fast` | `deepseek-ai/DeepSeek-V4.1-Flash` | 1.6s | 快问答 |
+| `coder` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | 0.2s | 写代码 |
+| `small` | `Qwen/Qwen3-8B` | 1.6–14s | 省钱/批量 |
 
-降级链（任一 429/5xx/超时自动跳下一条，实测有效）：
+> 这把硅基 key 实测能解锁 `GLM-5.3`、`DeepSeek-V4-Pro`、`DeepSeek-V4.1-Flash`、`Qwen3.8-27B`——不只是 Flash 档。
+> Kimi-K2.7-Code 超时未通过，未入链。
+
+每档一条独立降级链，任一上游 429/5xx/超时 → 进 60s 冷却、换下一条：
 
 ```
-zhipu(glm-5.4，有余额才生效) → sf-coder → sf-ds → sf-qwen8b → sf-glm → pollinations(无key兜底)
+max  : 智谱glm-5.4 → DS-V4-Pro → GLM-5.3 → GLM-5.3-Flash → pollinations
+smart: 智谱glm-5.4 → GLM-5.3 → GLM-5.3-Flash → pollinations
+fast : DS-V4.1-Flash → DS-V4-Flash → GLM-5.3-Flash → pollinations
+coder: Qwen3-Coder-30B → GLM-5.3 → pollinations
+small: Qwen3-8B → DS-V4-Flash → pollinations
 ```
 
-上游实测状态：
+响应头 `X-Upstream` / `X-Model` / `X-Tried` 告诉你这次走的哪条、前面跳过了谁；`/health` 里有冷却状态和 key 数量。
 
-| 上游 | 模型 | 状态 |
-|---|---|---|
-| 硅基流动 | GLM-5.3-Flash / DeepSeek-V4-Flash / Qwen3-Coder-30B / Qwen3-8B | ✅ 全部 200 |
-| Pollinations | `openai-fast` | ✅ 无 key 也能用 |
-| 智谱官方 | `glm-4.7`/`glm-5.x` | ❌ 429 余额不足（这 key 没钱；充值后网关自动把它提到第一优先，无需改代码） |
-| LLM7 | 全系 | ❌ 401 key 已失效 |
-| LBW 中转 | 越狱组 | ❌ 每请求注入 6344 token 预设人格，不适合日常（见 `lbw-relay-findings.md`） |
+实测过的降级：智谱 429 → 自动落 `sf/GLM-5.3`；硅基 key 故意写错 → 落到 `pollinations` 返回 200，`stats` 记 `sf.fail=1 / poll.ok=1`。
 
-### 0.3 上线 Cloudflare Worker（推荐，30 秒）
+### 0.3 上线 Cloudflare Worker（30 秒，永久免费档）
 
-1. <https://dash.cloudflare.com> → Workers & Pages → Create → Worker → 起个名字 → Deploy
+1. <https://dash.cloudflare.com> → Workers & Pages → Create → Worker → 起名 → Deploy
 2. `Edit code` → 全选删除 → 粘贴仓库里的 `worker.js` → Deploy
 3. Settings → Variables and Secrets：
-   - `SILICONFLOW_API_KEY` = 你的硅基 key（必填）
-   - `GW_TOKEN` = 自己编个口令（必填，防止别人白用）
-   - `ZHIPU_API_KEY` = 可选，有余额就填
-4. 得到 `https://<名字>.<账号>.workers.dev`
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `SILICONFLOW_API_KEY` | ✅ | 你的硅基 key |
+| `GW_TOKEN` | ✅ | 自己编的口令，防止别人白用额度 |
+| `SILICONFLOW_API_KEY2` / `3` | 可选 | 多个 key 自动轮换，额度翻倍 |
+| `ZHIPU_API_KEY` | 可选 | 有余额就填，自动进链并排第一 |
+
+4. 得到 `https://<名字>.<账号>.workers.dev`，`GET /health` 能看到档位、key 数量、冷却状态。
+
+免费档：**10 万请求/天**，不占机器、不用开机、不用排队。
 
 ### 0.4 手机临时网关（已在跑）
 
@@ -88,6 +97,20 @@ sh ~/gpu32b/gwctl.sh start|stop|status      # http://127.0.0.1:8790/v1  token=fr
 | Model | `auto` | `auto` |
 
 保存后模型选择器里就出现，切过去即日常主力。工具调用、流式、多轮都走标准协议，DSH 侧无需额外适配。
+
+### 0.6 「永远不掉线」的四层结构
+
+任何免费服务都不给 SLA，所以不赌单点，靠分层兜：
+
+| 层 | 端点 | 挂了怎么办 |
+|---|---|---|
+| L1 | Cloudflare Worker（`worker.js`） | Cloudflare 本身极少挂；挂了你还有 L2 |
+| L2 | 硅基直连：`https://api.siliconflow.cn/v1` + 硅基 key + 模型 `zai-org/GLM-5.3` | 不经网关，一条最短路径，延迟最低 |
+| L3 | 手机本地网关 `127.0.0.1:8790`（五档 + 同一降级链） | Worker 不可达（国内网络抖动）时用 |
+| L4 | `https://text.pollinations.ai/openai`，无需 key | 前三条全挂时的最后兜底 |
+
+在 DSH 里把 L1、L2、L4 各加成一个服务商，模型选择器里三秒切换——这就是客户端侧的手动 failover，也是唯一真正"永远有得用"的保证。
+服务端侧（Worker / 网关）自动跳上游只解决"某一家挂了"，解决不了"你这边网络断了"，所以两层都要有。
 
 ---
 
