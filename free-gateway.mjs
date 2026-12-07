@@ -19,6 +19,7 @@ const GW_TOKEN = arg("token", "free");
 const LOG = arg("log", homedir() + "/free-gateway.log");
 const LOCAL_BASE = arg("local", process.env.LOCAL_BASE || "");
 const ALLOW_PAID = argv.includes("--paid") || process.env.ALLOW_PAID === "1";
+const PAID_BUDGET = Number(arg("paid-budget", process.env.PAID_BUDGET || 300)); // 付费兜底最多这么多次，超了自动退回免费链
 
 const CRED = "/data/user/0/io.github.jackwener.dsh/files/dsh-home/.credentials.yaml";
 let credText = "";
@@ -112,8 +113,11 @@ const server = createServer(async (req, res) => {
   const asked = String(body.model || "").toLowerCase();
   const kind = TIER_KIND[asked] || "free";
   const tier = ["max", "smart", "fast", "coder", "small"].includes(asked) ? asked : "smart";
-  const usePaid = ALLOW_PAID && kind === "paid";
-  let steps = usePaid ? [...(PAID_CHAIN[tier] || []), ...FREE_CHAIN] : FREE_CHAIN;
+  const usePaid = ALLOW_PAID && kind === "paid" && stats.paidCalls < PAID_BUDGET;
+  const paidLeft = ALLOW_PAID && stats.paidCalls < PAID_BUDGET;
+  let steps = usePaid ? [...(PAID_CHAIN[tier] || []), ...FREE_CHAIN]
+    : paidLeft ? [...FREE_CHAIN, ...(PAID_CHAIN.smart || [])]   // 免费链走完还不行，用 GLM-5.3-Flash 保底
+    : FREE_CHAIN;
   const rm = readRemote();
   if (rm) {
     PROVIDERS.remote = { base: String(rm.baseUrl).replace(/\/+$/, ""), keys: [rm.key || "none"], model: rm.model };
@@ -146,13 +150,14 @@ const server = createServer(async (req, res) => {
         tried.push(`${pname}/${model}:${r.status}`);
         bump(pname, false);
         logRow({ t: new Date().toISOString(), up: pname, model, tier, cost: usePaid ? "paid" : "free", code: r.status, ms: Date.now() - t0, err: detail.slice(0, 60) });
-        if ([401, 402, 403, 429].includes(r.status) || r.status >= 500) { cooling.set(pname + ":" + model, Date.now() + COOLDOWN_MS); continue; }
+        if ([401, 402, 403, 413, 429].includes(r.status) || r.status >= 500) { cooling.set(pname + ":" + model, Date.now() + COOLDOWN_MS); continue; }
         return send(r.status, { error: { message: detail, upstream: pname, model, tried } });
       }
       bump(pname, true);
-      if (usePaid) stats.paidCalls++;
       cooling.delete(pname + ":" + model);
-      const hdr = { "X-Upstream": pname, "X-Model": model, "X-Cost": usePaid ? "paid" : "free", "X-Tried": tried.join(",") || "-" };
+      const isPaid = ["sf", "zhipu"].includes(pname);
+      if (isPaid) stats.paidCalls++;
+      const hdr = { "X-Upstream": pname, "X-Model": model, "X-Cost": isPaid ? "paid" : "free", "X-Tried": tried.join(",") || "-" };
       if (stream) {
         res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive", ...hdr });
         const reader = r.body.getReader();
