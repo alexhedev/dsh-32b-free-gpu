@@ -37,6 +37,13 @@ const PROVIDERS = {
 };
 if (LOCAL_BASE) PROVIDERS.local = { base: LOCAL_BASE.replace(/\/+$/, ""), keys: [process.env.LOCAL_KEY || "local"] };
 
+// ---------- 热插拔远端（你自己跑的 30B：Kaggle / HF Space / 任何 OpenAI 兼容端点） ----------
+// 用 `sh gwctl.sh remote <baseUrl> <key> [model]` 写 ~/.free-gateway-remote.json，改完立即生效，不用重启
+const REMOTE_JSON = arg("remote-config", homedir() + "/.free-gateway-remote.json");
+const readRemote = () => {
+  try { const j = JSON.parse(readFileSync(REMOTE_JSON, "utf8")); return j && j.baseUrl ? j : null; } catch { return null; }
+};
+
 const FREE_CHAIN = [["modelscope", "Qwen/Qwen3-235B-A22B-Instruct-2507"], ["poll", "openai-fast"]];
 const PAID_CHAIN = {
   max: [["zhipu", "glm-5.4"], ["sf", "deepseek-ai/DeepSeek-V4-Pro"], ["sf", "zai-org/GLM-5.3"]],
@@ -72,6 +79,7 @@ const server = createServer(async (req, res) => {
       ok: true, uptime: process.uptime() | 0, allowPaid: ALLOW_PAID,
       requests: stats.requests, ok: stats.ok, fail: stats.fail, paidCalls: stats.paidCalls,
       keys: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, v.keys.length])),
+      remote: readRemote() ? { baseUrl: readRemote().baseUrl, model: readRemote().model } : "未配置",
       freeChain: FREE_CHAIN, paidChain: ALLOW_PAID ? PAID_CHAIN : "已禁用（未加 --paid）",
       cooling: [...cooling.entries()].filter(([, t]) => t > now).map(([k, t]) => ({ target: k, secsLeft: Math.round((t - now) / 1000) })),
     });
@@ -100,7 +108,12 @@ const server = createServer(async (req, res) => {
   const kind = TIER_KIND[asked] || "free";
   const tier = ["max", "smart", "fast", "coder", "small"].includes(asked) ? asked : "smart";
   const usePaid = ALLOW_PAID && kind === "paid";
-  const steps = usePaid ? [...(PAID_CHAIN[tier] || []), ...FREE_CHAIN] : FREE_CHAIN;
+  let steps = usePaid ? [...(PAID_CHAIN[tier] || []), ...FREE_CHAIN] : FREE_CHAIN;
+  const rm = readRemote();
+  if (rm) {
+    PROVIDERS.remote = { base: String(rm.baseUrl).replace(/\/+$/, ""), keys: [rm.key || "none"], model: rm.model };
+    steps = [["remote", rm.model || "auto"], ...steps];
+  }
   const stream = !!body.stream;
   const now = Date.now();
   const tried = [];
@@ -116,10 +129,11 @@ const server = createServer(async (req, res) => {
     const key = pickKey(pname);
     if (!key) { tried.push(`${pname}:nokey`); continue; }
     try {
+      const sendModel = pname === "remote" ? (PROVIDERS.remote.model || model) : model;
       const r = await fetch(PROVIDERS[pname].base + "/chat/completions", {
         method: "POST",
         headers: key === "none" ? { "Content-Type": "application/json" } : { "Content-Type": "application/json", Authorization: "Bearer " + key },
-        body: JSON.stringify({ ...body, model, stream }),
+        body: JSON.stringify({ ...body, model: sendModel, stream }),
         signal: AbortSignal.timeout(stream ? 180000 : 120000),
       });
       if (!r.ok) {
