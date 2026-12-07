@@ -33,6 +33,7 @@ const PROVIDERS = {
   modelscope: { base: "https://api-inference.modelscope.cn/v1", keys: [keyOf("MODELSCOPE_API_KEY"), keyOf("MODELSCOPE_API_KEY2")].filter(Boolean) },
   sf: { base: "https://api.siliconflow.cn/v1", keys: [keyOf("SILICONFLOW_API_KEY"), keyOf("SILICONFLOW_API_KEY2")].filter(Boolean) },
   zhipu: { base: "https://open.bigmodel.cn/api/paas/v4", keys: [keyOf("ZHIPU_API_KEY")].filter(Boolean) },
+  freelane: { base: process.env.FREELANE_BASE || "http://127.0.0.1:18899/v1", keys: ["none"] },
   poll: { base: "https://text.pollinations.ai/openai", keys: ["none"] },
 };
 if (LOCAL_BASE) PROVIDERS.local = { base: LOCAL_BASE.replace(/\/+$/, ""), keys: [process.env.LOCAL_KEY || "local"] };
@@ -44,7 +45,11 @@ const readRemote = () => {
   try { const j = JSON.parse(readFileSync(REMOTE_JSON, "utf8")); return j && j.baseUrl ? j : null; } catch { return null; }
 };
 
-const FREE_CHAIN = [["modelscope", "Qwen/Qwen3-235B-A22B-Instruct-2507"], ["poll", "openai-fast"]];
+const FREE_CHAIN = [
+  ["freelane", "deepseek-v4.1-flash-free"],   // DSH 自带免费通道：本机 18899 转发
+  ["modelscope", "Qwen/Qwen3-235B-A22B-Instruct-2507"],
+  ["poll", "openai-fast"],
+];
 const PAID_CHAIN = {
   max: [["zhipu", "glm-5.4"], ["sf", "deepseek-ai/DeepSeek-V4-Pro"], ["sf", "zai-org/GLM-5.3"]],
   smart: [["zhipu", "glm-5.4"], ["sf", "zai-org/GLM-5.3"], ["sf", "zai-org/GLM-5.3-Flash"]],
