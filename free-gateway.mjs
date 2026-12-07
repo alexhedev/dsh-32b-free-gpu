@@ -24,26 +24,49 @@ let credText = "";
 try { credText = readFileSync(CRED, "utf8"); } catch {}
 const keyOf = (n) => process.env[n] || (credText.match(new RegExp(n + ":\\s*'?([^'\\n]+)'?")) || [])[1]?.trim() || "";
 
-// ---------- 上游：按优先级排序，前面的先打 ----------
+// ---------- 上游：按优先级排序，前面的先打；失败/429 自动跳下一个 ----------
+// only: 只在这个档位用这条上游（不写=所有档位都可用）
 const UPSTREAMS = [
   {
-    name: "siliconflow",
-    base: "https://api.siliconflow.cn/v1",
-    key: keyOf("SILICONFLOW_API_KEY"),
-    models: {
-      smart: "zai-org/GLM-5.3-Flash",          // 主力：智谱 GLM-5.3 Flash，比 GLM-4.7 新
-      fast: "deepseek-ai/DeepSeek-V4-Flash",   // 快问快答
-      coder: "Qwen/Qwen3-Coder-30B-A3B-Instruct",
-      small: "Qwen/Qwen3-8B",
-    },
+    name: "zhipu",                              // 余额不足返回 429，自动跳过；充值后自动变最强主力
+    base: "https://open.bigmodel.cn/api/paas/v4",
+    key: keyOf("ZHIPU_API_KEY"),
+    models: { smart: "glm-5.4", fast: "glm-5.3-flash", coder: "glm-5.4", small: "glm-5.3-flash" },
   },
   {
-    name: "pollinations",
+    name: "siliconflow-coder",                  // coder 档专用
+    base: "https://api.siliconflow.cn/v1",
+    key: keyOf("SILICONFLOW_API_KEY"),
+    models: { coder: "Qwen/Qwen3-Coder-30B-A3B-Instruct" },
+    only: ["coder"],
+  },
+  {
+    name: "siliconflow-ds",                     // 快档：DeepSeek-V4-Flash，2 秒级
+    base: "https://api.siliconflow.cn/v1",
+    key: keyOf("SILICONFLOW_API_KEY"),
+    models: { fast: "deepseek-ai/DeepSeek-V4-Flash", small: "deepseek-ai/DeepSeek-V4-Flash" },
+    only: ["fast", "small"],
+  },
+  {
+    name: "siliconflow-qwen8b",                 // 小档：Qwen3-8B，便宜快
+    base: "https://api.siliconflow.cn/v1",
+    key: keyOf("SILICONFLOW_API_KEY"),
+    models: { small: "Qwen/Qwen3-8B" },
+    only: ["small"],
+  },
+  {
+    name: "siliconflow-glm",                    // 主力：GLM-5.3-Flash，比 GLM-4.7 新一代
+    base: "https://api.siliconflow.cn/v1",
+    key: keyOf("SILICONFLOW_API_KEY"),
+    models: { smart: "zai-org/GLM-5.3-Flash", fast: "zai-org/GLM-5.3-Flash", coder: "zai-org/GLM-5.3-Flash", small: "zai-org/GLM-5.3-Flash" },
+  },
+  {
+    name: "pollinations",                       // 零成本兜底
     base: "https://text.pollinations.ai/openai",
     key: keyOf("POLLINATIONS_API_KEY") || "none",
     models: { smart: "openai-fast", fast: "openai-fast", coder: "openai-fast", small: "openai-fast" },
   },
-];
+].filter(u => !!u.key);
 
 // 可选：把本机 llama.cpp / vLLM 挂成最后兜底（断网、免费额度和上游全挂时还有活干）
 const LOCAL_BASE = arg("local", process.env.LOCAL_BASE || "");
@@ -137,6 +160,7 @@ const server = createServer(async (req, res) => {
     stats.requests++;
 
     for (const up of UPSTREAMS) {
+      if (up.only && !up.only.includes(tier)) continue;
       try {
         const { r, model } = await attempt(up, tier, body, wantStream);
         if (!r.ok) {
