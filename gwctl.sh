@@ -13,7 +13,8 @@ case "$1" in
       echo "已在运行 pid=$(cat "$PIDFILE")"; exit 0
     fi
     cd "$DIR" || exit 1
-    nohup node "$GW" --port "$PORT" --token "$TOKEN" >> "$DIR/gw.log" 2>&1 &
+    # setsid：脱离 DSH 引擎的进程组，引擎重启不会把网关一起带走
+    setsid node "$GW" --port "$PORT" --token "$TOKEN" >> "$DIR/gw.log" 2>&1 < /dev/null &
     echo $! > "$PIDFILE"; sleep 2
     echo "started pid=$(cat "$PIDFILE")"
     curl -s -m 5 "http://127.0.0.1:$PORT/health" | head -c 260; echo
