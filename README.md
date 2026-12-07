@@ -137,6 +137,37 @@ v3 的硬规则：
 
 所以"免费 + 聪明 + 日常主力"三者只在这条路上同时成立：**注册 ModelScope 拿 token → 填 `MODELSCOPE_API_KEY` → 免费档直接变成 Qwen3-235B。**
 
+### 0.8 接到手机上（只配一次，之后热插拔）
+
+DSH 里加**一个**服务商就够，指向手机本地网关：
+
+| 字段 | 值 |
+|---|---|
+| Base URL | `http://127.0.0.1:8790/v1` |
+| API Key | `free` |
+| Model | `auto` |
+
+设置 → 模型服务 → 添加服务商（OpenAI 兼容）→ 填这三项 → 保存。
+
+之后你 Kaggle / Colab / HF Space 每次重启换了新域名，**不用再改 DSH**，只要在手机里执行一条：
+
+```bash
+sh ~/gpu32b/gwctl.sh remote https://xxxx.trycloudflare.com/v1 sk-你的key qwen3-30b-a3b
+sh ~/gpu32b/gwctl.sh remote-test      # 验证，会打印 X-Upstream / X-Model / X-Cost
+sh ~/gpu32b/gwctl.sh remote-off       # 停机了就摘掉，自动回落到免费链
+```
+
+原理：网关每次请求都读 `~/.free-gateway-remote.json`，把里面的端点插到链的最前面，
+所以改文件 = 换上游，**不用重启、不用重新配 DSH**。
+
+链路顺序（`auto` 档，0 元模式）：
+
+```
+remote（你自建的 30B）→ modelscope（有 key 时）→ pollinations（45s/次兜底）
+```
+
+全部失败才返回 503；只要有任意一环活着，手机上就继续能用。
+
 ---
 
 ## 1. 本地那个"最聪明的"为什么删了
